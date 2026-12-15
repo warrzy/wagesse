@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const sub = await activateOrRenewSubscription({ userId: auth.userId, planCode })
+    const sub = await activateOrRenewSubscription({ userId: auth.userId, planCode, keepFreeCycle: true })
     return NextResponse.json({ success: true, data: sub })
   } catch (error: any) {
     console.error('[POST /api/subscription/activate]', error)

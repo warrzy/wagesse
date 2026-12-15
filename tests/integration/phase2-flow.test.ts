@@ -418,6 +418,26 @@ test("un forfait payant validé reste attribué pendant un cycle gratuit en cour
   assert.equal(after.topups, 2)
 })
 
+test("une commande payante validée après passage du plan à 0 attribue quand même le cycle payé", async () => {
+  const user = await createUser("CLIENT")
+  const admin = await createUser("ADMIN")
+  const free = `FREE_${user.phone}`
+  const paid = `PRO_${user.phone}`
+  await createPlan(free, 0, 3)
+  const paidPlan = await createPlan(paid, 5000, 20)
+  const token = generateToken(user.id, user.email, "CLIENT")
+  assert.equal((await activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode: free }))).status, 200)
+
+  const order = await commercialOrderService.createSubscriptionOrder(user.id, paid)
+  await prisma.subscriptionPlan.update({ where: { id: paidPlan.id }, data: { monthlyPrice: 0 } })
+  await commercialOrderService.approve(order.id, admin.id, "règlement reçu")
+
+  const after = await subscriptionState(user.id)
+  assert.equal(after.subscription.plan.code, paid)
+  assert.equal(after.wallet.subscriptionBalance, 20)
+  assert.equal(after.topups, 2)
+})
+
 test("la suppression d'un pack vérifie son usage dans les paiements MySQL", async () => {
   const admin = await createUser("ADMIN")
   const token = generateToken(admin.id, admin.email, "ADMIN")

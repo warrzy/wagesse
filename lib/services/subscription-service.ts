@@ -141,6 +141,7 @@ export async function activateOrRenewSubscription(params: {
   credits?: number
   cycleDays?: number
   requireActivePlan?: boolean
+  keepFreeCycle?: boolean
 }) {
   const { userId, planCode, idempotencyKey } = params
   const requireActivePlan = params.requireActivePlan !== false
@@ -178,7 +179,7 @@ export async function activateOrRenewSubscription(params: {
     const cycleEnd = new Date(now.getTime() + cycleDays * 24 * 60 * 60 * 1000)
     const credits = typeof params.credits === "number" ? params.credits : (plan.monthlyCredits ?? 0)
 
-    const isFreePlan = !isPaidPlanPrice(plan.monthlyPrice)
+    const isFreePlan = params.keepFreeCycle === true && !isPaidPlanPrice(plan.monthlyPrice)
     if (isFreePlan) {
       const wallet = await tx.creditWallet.upsert({ where: { userId }, update: {}, create: { userId } })
       await tx.$queryRaw`SELECT id FROM CreditWallet WHERE id = ${wallet.id} FOR UPDATE`
