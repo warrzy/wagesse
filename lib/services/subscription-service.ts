@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { isPaidPlanPrice } from "@/lib/payment-policy"
 
 function db() {
   return prisma as any
@@ -177,9 +178,37 @@ export async function activateOrRenewSubscription(params: {
     const cycleEnd = new Date(now.getTime() + cycleDays * 24 * 60 * 60 * 1000)
     const credits = typeof params.credits === "number" ? params.credits : (plan.monthlyCredits ?? 0)
 
+    const isFreePlan = !isPaidPlanPrice(plan.monthlyPrice)
+    if (isFreePlan) {
+      const wallet = await tx.creditWallet.upsert({ where: { userId }, update: {}, create: { userId } })
+      await tx.$queryRaw`SELECT id FROM CreditWallet WHERE id = ${wallet.id} FOR UPDATE`
+    }
+
     const existing = customer
-      ? await tx.subscription.findFirst({ where: { customerId: customer.id }, orderBy: { createdAt: "desc" } })
-      : await tx.subscription.findFirst({ where: { truckerId: trucker.id }, orderBy: { createdAt: "desc" } })
+      ? await tx.subscription.findFirst({
+          where: { customerId: customer.id },
+          orderBy: { createdAt: "desc" },
+          include: { plan: true },
+        })
+      : await tx.subscription.findFirst({
+          where: { truckerId: trucker.id },
+          orderBy: { createdAt: "desc" },
+          include: { plan: true },
+        })
+
+    const freeCycleInProgress =
+      isFreePlan &&
+      existing &&
+      !isPaidPlanPrice(existing.plan?.monthlyPrice) &&
+      existing.nextPaymentDate &&
+      new Date(existing.nextPaymentDate).getTime() > now.getTime()
+    if (freeCycleInProgress) {
+      if (existing.status === "ACTIVE" && existing.planId === plan.id) return existing
+      return await tx.subscription.update({
+        where: { id: existing.id },
+        data: { planId: plan.id, status: "ACTIVE", endDate: null },
+      })
+    }
 
     const createdOrUpdated = existing
       ? await tx.subscription.update({
