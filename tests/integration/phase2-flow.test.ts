@@ -11,6 +11,7 @@ import { GET as creditBalance } from "../../app/api/credits/balance/route"
 import { commercialOrderService } from "../../lib/services/commercial-order-service"
 import { paymentServiceLayer } from "../../lib/services/payment-service"
 import { consumeCreditForUnlock } from "../../lib/services/credit-service"
+import { DELETE as deleteCreditPack } from "../../app/api/admin/credit-packs/[id]/route"
 
 const prisma = new PrismaClient()
 const password = "password123"
@@ -290,6 +291,58 @@ test("deux déblocages simultanés ne débitent qu'une fois", async () => {
   assert.equal(wallet.purchasedBalance, 1)
   const unlocks = await prisma.contactUnlock.count({ where: { requestId: request.id, unlockedByUserId: user.id } })
   assert.equal(unlocks, 1)
+})
+
+test("un forfait gratuit s'active et crédite son allocation sans clé d'idempotence", async () => {
+  const user = await createUser("CLIENT")
+  const code = `FREE_${user.phone}`
+  await prisma.subscriptionPlan.create({
+    data: {
+      code,
+      name: "Gratuit test",
+      tier: "free",
+      monthlyPrice: 0,
+      monthlyCredits: 3,
+      isActive: true,
+      isPublished: true,
+      benefits: [],
+      features: [],
+    },
+  })
+  const token = generateToken(user.id, user.email, "CLIENT")
+  const first = await activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode: code }))
+  assert.equal(first.status, 200)
+  const second = await activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode: code }))
+  assert.equal(second.status, 200)
+  const wallet = await prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } })
+  assert.equal(wallet.subscriptionBalance, 3)
+})
+
+test("la suppression d'un pack vérifie son usage dans les paiements MySQL", async () => {
+  const admin = await createUser("ADMIN")
+  const token = generateToken(admin.id, admin.email, "ADMIN")
+  const unused = await prisma.creditPack.create({
+    data: { code: `UNUSED_${admin.phone}`, title: "Pack libre", priceXof: 1000, credits: 1 },
+  })
+  const used = await prisma.creditPack.create({
+    data: { code: `USED_${admin.phone}`, title: "Pack vendu", priceXof: 1000, credits: 1 },
+  })
+  await prisma.payment.create({
+    data: {
+      payer: admin.id,
+      amount: 1000,
+      currency: "XOF",
+      type: "CREDIT_PURCHASE",
+      reference: `PACK_${used.code}`,
+      providerName: "manual",
+      metadata: { packCode: used.code },
+    },
+  })
+  const del = (id: string) =>
+    deleteCreditPack(authRequest(`/api/admin/credit-packs/${id}`, token, "DELETE"), { params: Promise.resolve({ id }) })
+  assert.equal((await del(unused.id)).status, 200)
+  assert.equal((await del(used.id)).status, 409)
+  assert.notEqual(await prisma.creditPack.findUnique({ where: { id: used.id } }), null)
 })
 
 test.after(async () => {

@@ -9,6 +9,7 @@ type BrandLogoProps = {
 export default function BrandLogo({ tone = "light", compact = false, href = "/" }: BrandLogoProps) {
   const src = compact ? "/brand/mark.png" : tone === "dark" ? "/brand/logo-dark.png" : "/brand/logo.png"
   const content = (
+    // eslint-disable-next-line @next/next/no-img-element -- fixed-size PNG logo, no optimizer needed
     <img
       src={src}
       alt="WAGESSE"

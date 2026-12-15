@@ -85,7 +85,7 @@ export async function topupSubscriptionCredits(params: {
         where: {
           walletId: wallet.id,
           type: "SUBSCRIPTION_MONTHLY_TOPUP",
-          metadata: { path: ["subscriptionId"], equals: subscriptionId },
+          metadata: { path: "$.subscriptionId", equals: subscriptionId },
         } as any,
         orderBy: { createdAt: "desc" },
       })

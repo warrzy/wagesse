@@ -66,7 +66,7 @@ export async function DELETE(
     const used = await prisma.payment.findFirst({
       where: {
         type: "CREDIT_PURCHASE",
-        metadata: { path: ["packCode"], equals: pack.code },
+        metadata: { path: "$.packCode", equals: pack.code },
       } as any,
       select: { id: true },
     })
