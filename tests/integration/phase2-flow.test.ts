@@ -340,9 +340,15 @@ test("la suppression d'un pack vérifie son usage dans les paiements MySQL", asy
   })
   const del = (id: string) =>
     deleteCreditPack(authRequest(`/api/admin/credit-packs/${id}`, token, "DELETE"), { params: Promise.resolve({ id }) })
+  const ordered = await prisma.creditPack.create({
+    data: { code: `ORDERED_${admin.phone}`, title: "Pack commandé", priceXof: 1000, credits: 1 },
+  })
+  await commercialOrderService.createCreditPackOrder(admin.id, ordered.code)
   assert.equal((await del(unused.id)).status, 200)
   assert.equal((await del(used.id)).status, 409)
+  assert.equal((await del(ordered.id)).status, 409)
   assert.notEqual(await prisma.creditPack.findUnique({ where: { id: used.id } }), null)
+  assert.notEqual(await prisma.creditPack.findUnique({ where: { id: ordered.id } }), null)
 })
 
 test.after(async () => {
