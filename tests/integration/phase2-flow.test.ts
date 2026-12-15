@@ -344,9 +344,15 @@ test("la suppression d'un pack vérifie son usage dans les paiements MySQL", asy
     data: { code: `ORDERED_${admin.phone}`, title: "Pack commandé", priceXof: 1000, credits: 1 },
   })
   await commercialOrderService.createCreditPackOrder(admin.id, ordered.code)
+  const refused = await prisma.creditPack.create({
+    data: { code: `REFUSED_${admin.phone}`, title: "Pack refusé", priceXof: 1000, credits: 1 },
+  })
+  const refusedOrder = await commercialOrderService.createCreditPackOrder(admin.id, refused.code)
+  await prisma.commercialOrder.update({ where: { id: refusedOrder.id }, data: { status: "REJECTED" } })
   assert.equal((await del(unused.id)).status, 200)
   assert.equal((await del(used.id)).status, 409)
   assert.equal((await del(ordered.id)).status, 409)
+  assert.equal((await del(refused.id)).status, 200)
   assert.notEqual(await prisma.creditPack.findUnique({ where: { id: used.id } }), null)
   assert.notEqual(await prisma.creditPack.findUnique({ where: { id: ordered.id } }), null)
 })

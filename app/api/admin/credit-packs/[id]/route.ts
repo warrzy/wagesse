@@ -75,7 +75,7 @@ export async function DELETE(
         select: { id: true },
       }),
       prisma.commercialOrder.findFirst({
-        where: { kind: "CREDIT_PACK", offerCode: pack.code },
+        where: { kind: "CREDIT_PACK", offerCode: pack.code, status: { in: ["PENDING", "APPROVED"] } },
         select: { id: true },
       }),
     ])
