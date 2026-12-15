@@ -18,7 +18,7 @@ import { hashPassword } from "../../lib/auth"
 
 const prisma = new PrismaClient()
 const password = "Simple123"
-let seq = 7000 + Math.floor(Math.random() * 1000)
+const seq = 7000 + Math.floor(Math.random() * 1000)
 
 function post(path: string, body: unknown, token?: string) {
   return new NextRequest(`http://127.0.0.1${path}`, {

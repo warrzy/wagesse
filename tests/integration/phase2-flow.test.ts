@@ -10,7 +10,9 @@ import { POST as purchaseCredits } from "../../app/api/credits/purchase/route"
 import { GET as creditBalance } from "../../app/api/credits/balance/route"
 import { commercialOrderService } from "../../lib/services/commercial-order-service"
 import { paymentServiceLayer } from "../../lib/services/payment-service"
-import { consumeCreditForUnlock } from "../../lib/services/credit-service"
+import { consumeCreditForUnlock, grantPurchasedCredits } from "../../lib/services/credit-service"
+import { activateOrRenewSubscription } from "../../lib/services/subscription-service"
+import { DELETE as deleteCreditPack } from "../../app/api/admin/credit-packs/[id]/route"
 
 const prisma = new PrismaClient()
 const password = "password123"
@@ -290,6 +292,189 @@ test("deux déblocages simultanés ne débitent qu'une fois", async () => {
   assert.equal(wallet.purchasedBalance, 1)
   const unlocks = await prisma.contactUnlock.count({ where: { requestId: request.id, unlockedByUserId: user.id } })
   assert.equal(unlocks, 1)
+})
+
+async function createPlan(code: string, monthlyPrice: number, monthlyCredits: number) {
+  return prisma.subscriptionPlan.create({
+    data: {
+      code,
+      name: code,
+      tier: monthlyPrice > 0 ? "pro" : "free",
+      monthlyPrice,
+      monthlyCredits,
+      isActive: true,
+      isPublished: true,
+      benefits: [],
+      features: [],
+    },
+  })
+}
+
+async function subscriptionState(userId: string) {
+  const customer = await prisma.customerProfile.findUniqueOrThrow({ where: { userId } })
+  const subscription = await prisma.subscription.findFirstOrThrow({
+    where: { customerId: customer.id },
+    include: { plan: true },
+  })
+  const wallet = await prisma.creditWallet.findUniqueOrThrow({ where: { userId } })
+  const topups = await prisma.creditTransaction.count({
+    where: { walletId: wallet.id, type: "SUBSCRIPTION_MONTHLY_TOPUP" },
+  })
+  return { subscription, wallet, topups }
+}
+
+test("réactiver un forfait gratuit pendant son cycle conserve le cycle et le solde", async () => {
+  const user = await createUser("CLIENT")
+  const code = `FREE_${user.phone}`
+  await createPlan(code, 0, 3)
+  const token = generateToken(user.id, user.email, "CLIENT")
+  const activate = () => activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode: code }))
+
+  assert.equal((await activate()).status, 200)
+  const initial = await subscriptionState(user.id)
+  assert.equal(initial.wallet.subscriptionBalance, 3)
+  assert.equal(initial.topups, 1)
+
+  await grantPurchasedCredits(prisma, { userId: user.id, credits: 5, idempotencyKey: `test:buy:${user.id}` })
+  await prisma.creditWallet.update({
+    where: { userId: user.id },
+    data: { subscriptionBalance: 1, balance: 6 },
+  })
+
+  const responses = await Promise.all([activate(), activate(), activate()])
+  assert.deepEqual(responses.map((r) => r.status), [200, 200, 200])
+  assert.equal((await activate()).status, 200)
+
+  const after = await subscriptionState(user.id)
+  assert.equal(after.subscription.nextPaymentDate?.getTime(), initial.subscription.nextPaymentDate?.getTime())
+  assert.equal(after.subscription.startDate.getTime(), initial.subscription.startDate.getTime())
+  assert.equal(after.wallet.subscriptionBalance, 1)
+  assert.equal(after.wallet.purchasedBalance, 5)
+  assert.equal(after.wallet.balance, 6)
+  assert.equal(after.topups, 1)
+})
+
+test("alterner entre forfaits gratuits ne génère pas de crédits supplémentaires", async () => {
+  const user = await createUser("CLIENT")
+  const first = `FREE_A_${user.phone}`
+  const second = `FREE_B_${user.phone}`
+  await createPlan(first, 0, 3)
+  await createPlan(second, 0, 4)
+  const token = generateToken(user.id, user.email, "CLIENT")
+  const activate = (planCode: string) =>
+    activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode }))
+
+  assert.equal((await activate(first)).status, 200)
+  const initial = await subscriptionState(user.id)
+  for (const planCode of [second, first, second]) {
+    assert.equal((await activate(planCode)).status, 200)
+  }
+  const after = await subscriptionState(user.id)
+  assert.equal(after.subscription.plan.code, second)
+  assert.equal(after.subscription.nextPaymentDate?.getTime(), initial.subscription.nextPaymentDate?.getTime())
+  assert.equal(after.wallet.subscriptionBalance, 3)
+  assert.equal(after.topups, 1)
+})
+
+test("un forfait gratuit expiré repart sur un nouveau cycle sans toucher aux crédits achetés", async () => {
+  const user = await createUser("CLIENT")
+  const code = `FREE_${user.phone}`
+  await createPlan(code, 0, 3)
+  const token = generateToken(user.id, user.email, "CLIENT")
+  const activate = () => activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode: code }))
+
+  assert.equal((await activate()).status, 200)
+  await grantPurchasedCredits(prisma, { userId: user.id, credits: 2, idempotencyKey: `test:buy:${user.id}` })
+  const initial = await subscriptionState(user.id)
+  const past = new Date(Date.now() - 60_000)
+  await prisma.subscription.update({ where: { id: initial.subscription.id }, data: { nextPaymentDate: past } })
+  await prisma.creditWallet.update({
+    where: { userId: user.id },
+    data: { subscriptionBalance: 0, subscriptionBalanceExpiresAt: past, balance: 2 },
+  })
+
+  assert.equal((await activate()).status, 200)
+  const after = await subscriptionState(user.id)
+  assert.ok((after.subscription.nextPaymentDate?.getTime() ?? 0) > Date.now())
+  assert.equal(after.wallet.subscriptionBalance, 3)
+  assert.equal(after.wallet.purchasedBalance, 2)
+  assert.equal(after.wallet.balance, 5)
+  assert.equal(after.topups, 2)
+})
+
+test("un forfait payant validé reste attribué pendant un cycle gratuit en cours", async () => {
+  const user = await createUser("CLIENT")
+  const free = `FREE_${user.phone}`
+  const paid = `PRO_${user.phone}`
+  await createPlan(free, 0, 3)
+  await createPlan(paid, 5000, 20)
+  const token = generateToken(user.id, user.email, "CLIENT")
+  assert.equal((await activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode: free }))).status, 200)
+
+  await activateOrRenewSubscription({ userId: user.id, planCode: paid, idempotencyKey: `test:paid:${user.id}` })
+  const after = await subscriptionState(user.id)
+  assert.equal(after.subscription.plan.code, paid)
+  assert.equal(after.wallet.subscriptionBalance, 20)
+  assert.equal(after.topups, 2)
+})
+
+test("une commande payante validée après passage du plan à 0 attribue quand même le cycle payé", async () => {
+  const user = await createUser("CLIENT")
+  const admin = await createUser("ADMIN")
+  const free = `FREE_${user.phone}`
+  const paid = `PRO_${user.phone}`
+  await createPlan(free, 0, 3)
+  const paidPlan = await createPlan(paid, 5000, 20)
+  const token = generateToken(user.id, user.email, "CLIENT")
+  assert.equal((await activatePlan(authRequest("/api/subscription/activate", token, "POST", { planCode: free }))).status, 200)
+
+  const order = await commercialOrderService.createSubscriptionOrder(user.id, paid)
+  await prisma.subscriptionPlan.update({ where: { id: paidPlan.id }, data: { monthlyPrice: 0 } })
+  await commercialOrderService.approve(order.id, admin.id, "règlement reçu")
+
+  const after = await subscriptionState(user.id)
+  assert.equal(after.subscription.plan.code, paid)
+  assert.equal(after.wallet.subscriptionBalance, 20)
+  assert.equal(after.topups, 2)
+})
+
+test("la suppression d'un pack vérifie son usage dans les paiements MySQL", async () => {
+  const admin = await createUser("ADMIN")
+  const token = generateToken(admin.id, admin.email, "ADMIN")
+  const unused = await prisma.creditPack.create({
+    data: { code: `UNUSED_${admin.phone}`, title: "Pack libre", priceXof: 1000, credits: 1 },
+  })
+  const used = await prisma.creditPack.create({
+    data: { code: `USED_${admin.phone}`, title: "Pack vendu", priceXof: 1000, credits: 1 },
+  })
+  await prisma.payment.create({
+    data: {
+      payer: admin.id,
+      amount: 1000,
+      currency: "XOF",
+      type: "CREDIT_PURCHASE",
+      reference: `PACK_${used.code}`,
+      providerName: "manual",
+      metadata: { packCode: used.code },
+    },
+  })
+  const del = (id: string) =>
+    deleteCreditPack(authRequest(`/api/admin/credit-packs/${id}`, token, "DELETE"), { params: Promise.resolve({ id }) })
+  const ordered = await prisma.creditPack.create({
+    data: { code: `ORDERED_${admin.phone}`, title: "Pack commandé", priceXof: 1000, credits: 1 },
+  })
+  await commercialOrderService.createCreditPackOrder(admin.id, ordered.code)
+  const refused = await prisma.creditPack.create({
+    data: { code: `REFUSED_${admin.phone}`, title: "Pack refusé", priceXof: 1000, credits: 1 },
+  })
+  const refusedOrder = await commercialOrderService.createCreditPackOrder(admin.id, refused.code)
+  await prisma.commercialOrder.update({ where: { id: refusedOrder.id }, data: { status: "REJECTED" } })
+  assert.equal((await del(unused.id)).status, 200)
+  assert.equal((await del(used.id)).status, 409)
+  assert.equal((await del(ordered.id)).status, 409)
+  assert.equal((await del(refused.id)).status, 200)
+  assert.notEqual(await prisma.creditPack.findUnique({ where: { id: used.id } }), null)
+  assert.notEqual(await prisma.creditPack.findUnique({ where: { id: ordered.id } }), null)
 })
 
 test.after(async () => {

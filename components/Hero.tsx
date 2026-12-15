@@ -23,6 +23,7 @@ export default function Hero({ clientCtaHref, truckerCtaHref }: HeroProps) {
 
   return (
     <section className="relative isolate overflow-hidden bg-[#071D40] text-white">
+      {/* eslint-disable-next-line @next/next/no-img-element -- poster behind the hero video */}
       <img
         src="/video/carriere-poster.jpg"
         alt="Benne chargée de roche circulant dans une carrière"

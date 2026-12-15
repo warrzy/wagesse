@@ -14,6 +14,24 @@ export default function NewRequestPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const [formData, setFormData] = useState({
+    material: "",
+    quantity: "",
+    unit: "TONNES",
+    pickupCity: "",
+    pickupSector: "",
+    dropoffCity: "",
+    dropoffSector: "",
+    requestedDate: "",
+    urgency: "STANDARD",
+    minCapacity: "",
+    truckTypePreference: "",
+    needsDriver: false,
+    numberOfTrucks: "1",
+    budgetEstimate: "",
+    comments: "",
+  })
+
   useEffect(() => {
     const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null
     if (!token) {
@@ -39,23 +57,6 @@ export default function NewRequestPage() {
     }
   }, [router])
 
-  const [formData, setFormData] = useState({
-    material: "",
-    quantity: "",
-    unit: "TONNES",
-    pickupCity: "",
-    pickupSector: "",
-    dropoffCity: "",
-    dropoffSector: "",
-    requestedDate: "",
-    urgency: "STANDARD",
-    minCapacity: "",
-    truckTypePreference: "",
-    needsDriver: false,
-    numberOfTrucks: "1",
-    budgetEstimate: "",
-    comments: "",
-  })
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>

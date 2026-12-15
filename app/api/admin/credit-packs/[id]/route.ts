@@ -63,13 +63,23 @@ export async function DELETE(
       return NextResponse.json({ success: false, error: "Not found" }, { status: 404 })
     }
 
-    const used = await prisma.payment.findFirst({
-      where: {
-        type: "CREDIT_PURCHASE",
-        metadata: { path: ["packCode"], equals: pack.code },
-      } as any,
-      select: { id: true },
-    })
+    const [usedPayment, usedOrder] = await Promise.all([
+      prisma.payment.findFirst({
+        where: {
+          type: "CREDIT_PURCHASE",
+          OR: [
+            { metadata: { path: "$.packCode", equals: pack.code } },
+            { metadata: { path: "$.offerCode", equals: pack.code } },
+          ],
+        },
+        select: { id: true },
+      }),
+      prisma.commercialOrder.findFirst({
+        where: { kind: "CREDIT_PACK", offerCode: pack.code, status: { in: ["PENDING", "APPROVED"] } },
+        select: { id: true },
+      }),
+    ])
+    const used = usedPayment || usedOrder
 
     if (used) {
       return NextResponse.json(
